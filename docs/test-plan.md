@@ -41,3 +41,24 @@
 ```sh
 python -m pip install -r requirements.txt
 python -m pytest tests/test_sprint2.py -v
+
+## Спринт 3 — целостность
+
+**Требования:** `docs/requirements-integrity.md` (CORE-11, CORE-12, CORE-13).
+**Реализация:** `src/core.py` — `Record.record_hash`, `Blockchain.validate_chain`,
+`Blockchain.verify_external_document`.
+**Тесты:** `tests/test_sprint3.py`.
+
+| ID | Действие | Ожидаемый результат | Требование |
+|---|---|---|---|
+| T-13 | Изменить поле записи напрямую, не обновляя `record_hash` | `RECORD_HASH_MISMATCH` с индексом блока и `record_id` | CORE-11, CORE-12 |
+| T-14 | Изменить запись, затем пересчитать хэш блока | Ошибка записи всё равно обнаружена как `RECORD_HASH_MISMATCH` | CORE-11 |
+| T-15 | Проверить неизменённый `issued-document.json` по пути и `record_id` | Метод возвращает `True` | CORE-13 |
+| T-16 | Изменить / добавить / удалить поле в копии внешнего JSON | Метод возвращает `False` во всех трёх случаях | CORE-13 |
+| T-17 | Отсутствующий файл; невалидный JSON; JSON не-объект; неизвестный `record_id` | Метод возвращает `False`, исключение наружу не выходит | CORE-13 |
+| T-18 | Импорт цепочки версии 1 или с повреждённым `record_hash` | Импорт отклонён; исходное состояние цепочки сохранено | CORE-08, CORE-11 |
+
+### Команда запуска
+
+```sh
+python -m pytest tests/test_sprint3.py -v
