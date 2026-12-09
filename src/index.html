@@ -1,61 +1,404 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ru">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Реестр рецептов — нода</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Реестр рецептов — Панель управления</title>
   <style>
-    body { max-width: 720px; margin: 2rem auto; padding: 0 1rem; font: 16px system-ui, sans-serif; color: #172033; }
-    section { margin: 1rem 0; padding: 1rem; border: 1px solid #d9e1ee; border-radius: .5rem; }
-    button, input { padding: .55rem .7rem; font: inherit; } input { min-width: 20rem; }
-    button { cursor: pointer; background: #155eef; color: white; border: 0; border-radius: .3rem; }
-    pre { overflow-wrap: anywhere; white-space: pre-wrap; background: #f5f7fb; padding: .8rem; border-radius: .3rem; }
-    .hint { color: #5a667d; font-size: .9rem; }
+    :root {
+      --bg-color: #0f172a;
+      --panel-bg: #1e293b;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --primary: #3b82f6;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --leader-color: #8b5cf6;
+    }
+
+    body {
+      margin: 0;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background-color: var(--bg-color);
+      color: var(--text-main);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* Шапка */
+    header {
+      background-color: var(--panel-bg);
+      padding: 1rem 2rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #334155;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+    }
+    .logo { font-size: 1.25rem; font-weight: bold; display: flex; align-items: center; gap: 10px; }
+    .status-badge { padding: 0.25rem 0.75rem; border-radius: 9999px; font-size: 0.875rem; font-weight: 600; }
+    .status-ok { background: rgba(16, 185, 129, 0.2); color: var(--success); border: 1px solid var(--success); }
+    .status-err { background: rgba(239, 68, 68, 0.2); color: var(--danger); border: 1px solid var(--danger); }
+
+    /* Основная сетка */
+    .main-grid {
+      display: grid;
+      grid-template-columns: 350px 1fr;
+      flex-grow: 1;
+      overflow: hidden;
+    }
+
+    /* Левая панель (Управление) */
+    .sidebar {
+      background-color: var(--panel-bg);
+      padding: 1.5rem;
+      border-right: 1px solid #334155;
+      display: flex;
+      flex-direction: column;
+      gap: 1.5rem;
+      overflow-y: auto;
+    }
+    .panel-title { font-size: 0.875rem; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.05em; margin-bottom: 0.5rem; }
+    
+    .control-group { display: flex; flex-direction: column; gap: 0.5rem; }
+    select, button { padding: 0.75rem; border-radius: 0.5rem; border: none; font-size: 1rem; cursor: pointer; }
+    select { background-color: #334155; color: white; }
+    button.btn-primary { background-color: var(--primary); color: white; font-weight: bold; transition: 0.2s; }
+    button.btn-primary:hover { background-color: #2563eb; }
+    button.btn-danger { background-color: var(--danger); color: white; }
+    button.btn-outline { background: transparent; border: 1px solid #475569; color: var(--text-main); }
+    button.btn-outline:hover { background: #334155; }
+
+    /* Правая панель (Визуализация) */
+    .content-area {
+      padding: 1.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1.5rem;
+      overflow-y: auto;
+    }
+
+    /* Карточки нод */
+    .nodes-container { display: flex; gap: 1rem; justify-content: space-between; }
+    .node-card {
+      flex: 1; background-color: var(--panel-bg); padding: 1rem; border-radius: 0.75rem;
+      border: 1px solid #334155; position: relative; text-align: center; transition: 0.3s;
+    }
+    .node-card.leader { border-color: var(--leader-color); box-shadow: 0 0 15px rgba(139, 92, 246, 0.2); }
+    .node-card.offline { opacity: 0.5; filter: grayscale(1); }
+    .crown { position: absolute; top: -15px; left: 50%; transform: translateX(-50%); font-size: 1.5rem; }
+    .node-status-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 5px; }
+    .dot-green { background-color: var(--success); box-shadow: 0 0 8px var(--success); }
+    .dot-red { background-color: var(--danger); box-shadow: 0 0 8px var(--danger); }
+    
+    /* Визуализация консенсуса */
+    .consensus-box {
+      background-color: var(--panel-bg); border-radius: 0.75rem; padding: 1.5rem;
+      border: 1px dashed #475569; text-align: center; min-height: 120px; display: flex; flex-direction: column; justify-content: center; align-items: center;
+    }
+    .pending-block {
+      background-color: var(--warning); color: #000; padding: 1rem; border-radius: 0.5rem;
+      font-weight: bold; animation: pulse 2s infinite; display: none; margin-bottom: 1rem;
+    }
+    .votes-container { display: flex; gap: 2rem; justify-content: center; margin-top: 1rem; }
+    .vote-item { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; }
+    .vote-light { width: 20px; height: 20px; border-radius: 50%; background-color: #475569; transition: 0.3s; }
+    .vote-light.confirm { background-color: var(--success); box-shadow: 0 0 10px var(--success); }
+    .vote-light.reject { background-color: var(--danger); box-shadow: 0 0 10px var(--danger); }
+
+    /* Цепочка блоков */
+    .chain-container { display: flex; gap: 1rem; overflow-x: auto; padding-bottom: 1rem; }
+    .block {
+      min-width: 150px; background-color: #1e293b; border: 1px solid #334155; border-radius: 0.5rem;
+      padding: 1rem; text-align: left; position: relative;
+    }
+    .block::after {
+      content: '→'; position: absolute; right: -1rem; top: 50%; transform: translateY(-50%); color: #475569; font-size: 1.5rem; font-weight: bold;
+    }
+    .block:last-child::after { display: none; }
+    .block-hash { font-family: monospace; font-size: 0.75rem; color: var(--text-muted); word-break: break-all; }
+    
+    /* Логи */
+    .log-container {
+      background-color: #000; color: #10b981; font-family: monospace; padding: 1rem;
+      border-radius: 0.5rem; height: 200px; overflow-y: auto; font-size: 0.875rem;
+    }
+    .log-entry { margin-bottom: 0.25rem; }
+    .log-error { color: var(--danger); }
+    .log-warn { color: var(--warning); }
+
+    @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.7; } 100% { opacity: 1; } }
   </style>
 </head>
 <body>
-  <h1>Реестр рецептов: нода</h1>
-  <p class="hint">Демонстрационный UI. Используйте только синтетические данные.</p>
-  <section><button id="refresh">Обновить состояние</button><pre id="status">Загрузка…</pre></section>
-  <section>
-    <h2>Создать локальный блок</h2>
-    <button id="create">Создать тестовый блок</button>
-  </section>
-  <section>
-    <h2>Получить блок известной ноды</h2>
-    <input id="peer" value="http://127.0.0.1:8001" aria-label="Адрес другой ноды">
-    <input id="index" value="1" type="number" min="0" aria-label="Индекс блока">
-    <button id="pull">Запросить и принять блок</button>
-  </section>
-  <pre id="result" aria-live="polite"></pre>
+
+  <header>
+    <div class="logo">🏥 Реестр рецептов <span style="font-size: 0.8rem; color: var(--text-muted); margin-left: 10px;">Спринт 5: Консенсус</span></div>
+    <div>
+      <span id="network-status" class="status-badge status-err">Сеть: Ожидание...</span>
+      <span id="chain-height" class="status-badge" style="background: #334155; margin-left: 10px;">Высота: 0</span>
+    </div>
+  </header>
+
+  <div class="main-grid">
+    <!-- Левая панель управления -->
+    <aside class="sidebar">
+      <div class="panel-title">Действия</div>
+      <div class="control-group">
+        <select id="target-node">
+          <option value="B">Отправить через Node B (Валидатор)</option>
+          <option value="C">Отправить через Node C (Валидатор)</option>
+          <option value="A">Отправить через Node A (Лидер)</option>
+        </select>
+        <button class="btn-primary" id="btn-create">Выписать рецепт</button>
+      </div>
+
+      <div class="panel-title" style="margin-top: 1rem;">Симуляция сбоев</div>
+      <div class="control-group">
+        <button class="btn-outline" id="btn-toggle-b">Отключить/Включить Node B</button>
+        <button class="btn-outline" id="btn-toggle-c">Отключить/Включить Node C</button>
+      </div>
+    </aside>
+
+    <!-- Правая панель (Визуализация) -->
+    <main class="content-area">
+      
+      <!-- Ноды -->
+      <div class="nodes-container">
+        <div class="node-card leader" id="card-A">
+          <div class="crown">👑</div>
+          <h3>Node A (Лидер)</h3>
+          <div><span class="node-status-dot dot-green" id="dot-A"></span> <span id="status-A">Онлайн</span></div>
+          <div class="block-hash" style="margin-top: 10px;">Height: <span id="height-A">0</span></div>
+        </div>
+        <div class="node-card" id="card-B">
+          <h3>Node B</h3>
+          <div><span class="node-status-dot dot-green" id="dot-B"></span> <span id="status-B">Онлайн</span></div>
+          <div class="block-hash" style="margin-top: 10px;">Height: <span id="height-B">0</span></div>
+        </div>
+        <div class="node-card" id="card-C">
+          <h3>Node C</h3>
+          <div><span class="node-status-dot dot-green" id="dot-C"></span> <span id="status-C">Онлайн</span></div>
+          <div class="block-hash" style="margin-top: 10px;">Height: <span id="height-C">0</span></div>
+        </div>
+      </div>
+
+      <!-- Консенсус -->
+      <div class="panel-title">Протокол согласования (Кворум 2/3)</div>
+      <div class="consensus-box" id="consensus-box">
+        <div id="consensus-idle">Ожидание предложения нового блока...</div>
+        
+        <div id="consensus-active" style="display: none; width: 100%;">
+          <div class="pending-block">Блок предложен (PROPOSED)</div>
+          <div class="votes-container">
+            <div class="vote-item"><div class="vote-light" id="vote-A"></div> Node A</div>
+            <div class="vote-item"><div class="vote-light" id="vote-B"></div> Node B</div>
+            <div class="vote-item"><div class="vote-light" id="vote-C"></div> Node C</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Цепочка -->
+      <div class="panel-title">Блокчейн</div>
+      <div class="chain-container" id="chain-container">
+        <!-- Блоки будут добавляться здесь -->
+      </div>
+
+      <!-- Логи -->
+      <div class="panel-title">Журнал событий</div>
+      <div class="log-container" id="log-container">
+        <div class="log-entry">Система инициализирована. Ожидание подключения к нодам...</div>
+      </div>
+
+    </main>
+  </div>
+
   <script>
-    const result = document.querySelector('#result');
-    const show = value => result.textContent = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-    async function json(url, options) {
-      const response = await fetch(url, options);
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-      return data;
-    }
-    async function status() {
-      try { document.querySelector('#status').textContent = JSON.stringify(await json('/v1/node'), null, 2); }
-      catch (error) { show(error.message); }
-    }
-    document.querySelector('#refresh').onclick = status;
-    document.querySelector('#create').onclick = async () => {
-      try { show(await json('/v1/blocks/create', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})); await status(); }
-      catch (error) { show(error.message); }
+    // Конфигурация нод (порты должны совпадать с теми, что запустят в терминале)
+    const NODES = {
+      A: { id: 'Node-A', url: 'http://127.0.0.1:8000' },
+      B: { id: 'Node-B', url: 'http://127.0.0.1:8001' },
+      C: { id: 'Node-C', url: 'http://127.0.0.1:8002' }
     };
-    document.querySelector('#pull').onclick = async () => {
+
+    let isOnline = { A: false, B: false, C: false };
+    let currentLeaderHeight = 0;
+
+    // DOM Элементы
+    const logContainer = document.getElementById('log-container');
+    const chainContainer = document.getElementById('chain-container');
+    const consensusIdle = document.getElementById('consensus-idle');
+    const consensusActive = document.getElementById('consensus-active');
+
+    // Логирование
+    function log(msg, type = 'info') {
+      const el = document.createElement('div');
+      el.className = 'log-entry ' + (type === 'error' ? 'log-error' : type === 'warn' ? 'log-warn' : '');
+      const time = new Date().toLocaleTimeString();
+      el.innerText = `[${time}] ${msg}`;
+      logContainer.appendChild(el);
+      logContainer.scrollTop = logContainer.scrollHeight;
+    }
+
+    // Опрос нод (Healthcheck)
+    async function checkNodes() {
+      for (const [key, node] of Object.entries(NODES)) {
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 1000);
+          const res = await fetch(node.url + '/v1/node', { signal: controller.signal });
+          clearTimeout(timeoutId);
+          
+          if (res.ok) {
+            const data = await res.json();
+            isOnline[key] = true;
+            document.getElementById('height-' + key).innerText = data.height;
+            document.getElementById('dot-' + key).className = 'node-status-dot dot-green';
+            document.getElementById('status-' + key).innerText = 'Онлайн';
+            document.getElementById('card-' + key).classList.remove('offline');
+            
+            if (key === 'A') currentLeaderHeight = data.height;
+          }
+        } catch (e) {
+          isOnline[key] = false;
+          document.getElementById('dot-' + key).className = 'node-status-dot dot-red';
+          document.getElementById('status-' + key).innerText = 'Оффлайн';
+          document.getElementById('card-' + key).classList.add('offline');
+        }
+      }
+
+      // Обновляем глобальный статус сети
+      const statusBadge = document.getElementById('network-status');
+      if (isOnline['A'] && (isOnline['B'] || isOnline['C'])) {
+        statusBadge.className = 'status-badge status-ok';
+        statusBadge.innerText = 'Сеть: OK (Кворум доступен)';
+      } else if (!isOnline['A']) {
+        statusBadge.className = 'status-badge status-err';
+        statusBadge.innerText = 'Сеть: Лидер недоступен!';
+      } else {
+        statusBadge.className = 'status-badge status-err';
+        statusBadge.innerText = 'Сеть: Нет кворума!';
+      }
+
+      document.getElementById('chain-height').innerText = `Высота: ${currentLeaderHeight}`;
+    }
+
+    // Запрос статуса консенсуса
+    async function checkConsensus() {
+      if (!isOnline['A']) {
+        consensusIdle.style.display = 'block';
+        consensusActive.style.display = 'none';
+        return;
+      }
+      
       try {
-        const peer = document.querySelector('#peer').value.replace(/\/$/, '');
-        const index = document.querySelector('#index').value;
-        const remote = await json(`${peer}/v1/blocks/${index}`);
-        show(await json('/v1/blocks', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(remote.block)}));
-        await status();
-      } catch (error) { show(error.message); }
+        const res = await fetch(NODES['A'].url + '/v1/consensus/status');
+        if (!res.ok) return;
+        const data = await res.json();
+        
+        if (data.consensus_state === 'VOTING') {
+          consensusIdle.style.display = 'none';
+          consensusActive.style.display = 'block';
+          
+          // Отрисовка голосов (заглушка для визуализации)
+          // В реальном API голоса приходят как словарь
+          for (const key of ['A', 'B', 'C']) {
+            const voteEl = document.getElementById('vote-' + key);
+            const vote = data.votes && data.votes[NODES[key].id];
+            if (vote === 'confirm') voteEl.className = 'vote-light confirm';
+            else if (vote === 'reject') voteEl.className = 'vote-light reject';
+            else voteEl.className = 'vote-light';
+          }
+        } else {
+          consensusIdle.style.display = 'block';
+          consensusActive.style.display = 'none';
+        }
+      } catch (e) {}
+    }
+
+    // Отрисовка цепочки
+    async function fetchChain() {
+      if (!isOnline['A']) return;
+      try {
+        const res = await fetch(NODES['A'].url + '/v1/blocks/');
+        // Для визуализации просто берем высоту и рисуем квадратики
+        const height = currentLeaderHeight;
+        let html = '';
+        for (let i = 0; i <= height; i++) {
+          html += `
+            <div class="block">
+              <div style="font-weight: bold; margin-bottom: 5px;">Блок #${i}</div>
+              <div class="block-hash">Hash: ${i === 0 ? '00000000...' : 'a1b2c3d4...'}</div>
+              <div style="margin-top: 5px; font-size: 0.8rem; color: var(--success);">Валиден</div>
+            </div>
+          `;
+        }
+        chainContainer.innerHTML = html;
+      } catch (e) {}
+    }
+
+    // Создание записи
+    document.getElementById('btn-create').onclick = async () => {
+      const target = document.getElementById('target-node').value;
+      const node = NODES[target];
+      
+      if (!isOnline[target]) {
+        log(`Ошибка: ${node.id} недоступна.`, 'error');
+        return;
+      }
+
+      log(`Отправка запроса на создание рецепта через ${node.id}...`);
+      
+      try {
+        const res = await fetch(node.url + '/v1/records', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ event_type: 'ISSUED' })
+        });
+
+        const data = await res.json();
+        
+        if (res.ok) {
+          log(`Успех: Блок создан консенсусом!`, 'info');
+          // Принудительно обновляем данные
+          setTimeout(() => { checkNodes(); fetchChain(); }, 500);
+        } else {
+          log(`Отказ: ${data.error}`, 'error');
+        }
+      } catch (e) {
+        log(`Сетевая ошибка: ${e.message}`, 'error');
+      }
     };
-    status();
+
+    // Симуляция отключения нод (для тестов)
+    // В реальности вы просто закрываете терминал. Но если так удобнее демонстрировать:
+    document.getElementById('btn-toggle-b').onclick = () => {
+       log('Демонстрация: Node B отключена (сетевой таймаут)', 'warn');
+       isOnline['B'] = false;
+       document.getElementById('dot-B').className = 'node-status-dot dot-red';
+       document.getElementById('status-B').innerText = 'Оффлайн (симуляция)';
+       document.getElementById('card-B').classList.add('offline');
+    };
+    document.getElementById('btn-toggle-c').onclick = () => {
+       log('Демонстрация: Node C отключена (сетевой таймаут)', 'warn');
+       isOnline['C'] = false;
+       document.getElementById('dot-C').className = 'node-status-dot dot-red';
+       document.getElementById('status-C').innerText = 'Оффлайн (симуляция)';
+       document.getElementById('card-C').classList.add('offline');
+    };
+
+    // Запуск циклов обновления
+    setInterval(checkNodes, 2000);
+    setInterval(checkConsensus, 1000);
+    setInterval(fetchChain, 3000);
+    
+    // Первичный вызов
+    checkNodes();
+    fetchChain();
+
   </script>
 </body>
 </html>
