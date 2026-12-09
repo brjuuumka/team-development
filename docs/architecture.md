@@ -117,4 +117,31 @@ sequenceDiagram
 словарь результата (CORE-12). Проверки идут от genesis к последнему блоку;
 возвращается первая ошибка.
 
+## 5. Архитектура консенсуса (Спринт 5)
 
+В сети из трёх нод одна является **лидером**. Только лидер имеет право инициировать создание блока. Остальные ноды выступают в роли валидаторов.
+
+```mermaid
+sequenceDiagram
+    participant L as Лидер (Node A)
+    participant N1 as Нода B
+    participant N2 as Нода C
+
+    L->>L: 1. Формирует кандидата (PROPOSED)
+    L->>N1: 2. POST /v1/consensus/propose (кандидат)
+    L->>N2: 2. POST /v1/consensus/propose (кандидат)
+    
+    N1->>N1: 3. Валидация (хэши, связи)
+    N2->>N2: 3. Валидация (хэши, связи)
+
+    N1-->>L: 4. POST /v1/consensus/vote (confirm)
+    N2-->>L: 4. POST /v1/consensus/vote (confirm)
+
+    L->>L: 5. Подсчёт голосов (2 из 3)
+    L->>L: 6. Фиксация блока в локальную цепочку
+    L->>N1: 7. POST /v1/consensus/commit
+    L->>N2: 7. POST /v1/consensus/commit
+
+    N1->>N1: 8. Добавляет блок в цепочку
+    N2->>N2: 8. Добавляет блок в цепочку
+```
