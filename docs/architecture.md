@@ -25,7 +25,6 @@ flowchart LR
     Core --> ChainStore[Хранилище цепочки]
 ```
 ## 2.Классы ядра
-<img width="1586" height="3372" alt="deepseek_mermaid_20261209_0dc03a" src="https://github.com/user-attachments/assets/9131a7b6-00c3-4f3f-9195-cecf0879464a" />
 
 ```mermaid
 classDiagram
@@ -71,6 +70,8 @@ classDiagram
 нельзя менять через публичный интерфейс: add_block сохраняет copy.deepcopy
 входных записей.
 
+## 3.Поток добавления блока
+
 ```mermaid
 sequenceDiagram
     participant Caller as Вызывающий код
@@ -91,3 +92,37 @@ sequenceDiagram
     BC->>BC: append в blocks
     BC-->>Caller: new_block
 ```
+При любой ошибке валидации цепочка не меняется (атомарность, CORE-10).
+
+## 4. Поток валидации цепочки
+
+```mermaid
+sequenceDiagram
+    participant Caller
+    participant BC as Blockchain
+    Caller->>BC: validate_chain()
+    BC->>BC: проверить genesis
+    loop для каждого блока по порядку
+        BC->>BC: schema_version, index
+        loop для каждой записи
+            BC->>BC: уникальность record_id
+            BC->>BC: record.validate()
+        end
+        BC->>BC: previous_hash == blocks[i-1].hash
+        BC->>BC: block.calculate_hash() == block.hash
+    end
+    BC-->>Caller: {valid, error_block_index, error_record_id, reason}
+```
+Метод не выбрасывает исключение на обнаруженном повреждении, а возвращает
+словарь результата (CORE-12). Проверки идут от genesis к последнему блоку;
+возвращается первая ошибка.
+
+## 5. Границы модулей
+Модуль	Отвечает за	Не отвечает за
+Record	формат и валидация записи, record_hash	последовательность событий рецепта
+Block	хэш блока, структура	валидацию записей внутри (делегирует Record.validate)
+Blockchain	добавление, валидация цепочки, импорт/экспорт, история, проверка внешнего файла	бизнес-правила рецепта (BR-*)
+Сервис рецептов (будущий)	BR-01…BR-07, полномочия, атомарность погашения	хэши и связи блоков
+Ядро допускает технически корректное событие DISPENSED без предшествующего ISSUED:
+предметную последовательность проверяет будущий сервис рецептов. Этот предел
+прямо отражён здесь и в docs/requirements.md.
