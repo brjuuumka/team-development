@@ -41,6 +41,7 @@
 ```sh
 python -m pip install -r requirements.txt
 python -m pytest tests/test_sprint2.py -v
+```
 
 ## Спринт 3 — целостность
 
@@ -62,3 +63,4 @@ python -m pytest tests/test_sprint2.py -v
 
 ```sh
 python -m pytest tests/test_sprint3.py -v
+```
