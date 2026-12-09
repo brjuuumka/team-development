@@ -319,7 +319,7 @@ def make_http_server(node: Node, host: str = "127.0.0.1", port: int = 8000) -> T
         def do_GET(self) -> None:  # noqa: N802
             try:
                 if self.path == "/":
-                    self._send_html((Path(__file__).with_name("ui") / "index.html").read_bytes())
+                    self._send_html((Path(__file__).with_name("index.html")).read_bytes())
                     return
                 if self.path in ("/v1/node", "/v1/chain/status"):
                     self._send(HTTPStatus.OK, node.status())
