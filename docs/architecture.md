@@ -27,6 +27,46 @@ flowchart LR
 ## 2.Классы ядра
 <img width="1586" height="3372" alt="deepseek_mermaid_20261209_0dc03a" src="https://github.com/user-attachments/assets/9131a7b6-00c3-4f3f-9195-cecf0879464a" />
 
+```mermaid
+classDiagram
+    class Record {
+        +schema_version
+        +record_id
+        +prescription_id
+        +event_type
+        +actor_id
+        +created_at
+        +document_ref
+        +document_hash
+        +record_hash
+        +content_dict()
+        +calculate_hash()
+        +validate()
+        +to_dict()
+    }
+    class Block {
+        +schema_version
+        +index
+        +timestamp
+        +previous_hash
+        +records
+        +hash
+        +calculate_hash()
+        +validate()
+    }
+    class Blockchain {
+        +blocks
+        +add_block(records, timestamp)
+        +validate_chain()
+        +get_prescription_history(prescription_id)
+        +verify_external_document(document_path, record_id)
+        +export_json(filename)
+        +import_json(filename)
+    }
+    Blockchain "1" *-- "1..*" Block
+    Block "1" *-- "0..*" Record
+```
+
 Только genesis-блок может содержать ноль записей. Добавленный блок и его записи
 нельзя менять через публичный интерфейс: add_block сохраняет copy.deepcopy
 входных записей.
@@ -45,9 +85,9 @@ sequenceDiagram
         BC->>Rec: validate()
         Rec-->>BC: OK / ValueError
     end
-```
     BC->>BC: deepcopy(records)
     BC->>Blk: создать новый Block(index+1, prev_hash=last.hash)
     Blk->>Blk: calculate_hash()
     BC->>BC: append в blocks
     BC-->>Caller: new_block
+```
