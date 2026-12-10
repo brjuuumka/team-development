@@ -76,6 +76,8 @@
       gap: 1.5rem;
       overflow-y: auto;
     }
+    /* секции не сжимаются под высоту окна, при нехватке места прокручивается вся область */
+    .content-area > * { flex-shrink: 0; }
 
     .nodes-container { display: flex; gap: 1rem; justify-content: space-between; }
     .node-card {
@@ -105,7 +107,7 @@
 
     .chain-container { display: flex; gap: 1rem; overflow-x: auto; padding-bottom: 1rem; }
     .block {
-      min-width: 150px; background-color: #1e293b; border: 1px solid #334155; border-radius: 0.5rem;
+      flex-shrink: 0; min-width: 170px; background-color: #1e293b; border: 1px solid #334155; border-radius: 0.5rem;
       padding: 1rem; text-align: left; position: relative;
     }
     .block::after {
