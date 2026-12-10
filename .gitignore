@@ -1,10 +1,9 @@
 __pycache__/
-.pytest_cache/
+*.pyc
 .venv/
 venv/
-.env
-.env.*
-*.pyc
-*.log
-.DS_Store
-Thumbs.db
+node*.json
+consensus_state.json
+my_chain.json
+.idea/
+.vscode/
