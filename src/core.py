@@ -19,7 +19,6 @@ def _hash_json(value):
 
 
 def _split_error_code(message):
-    """Return (code, description) from a 'CODE: description' error message."""
     code, _, description = message.partition(":")
     return code.strip(), description.strip()
 
