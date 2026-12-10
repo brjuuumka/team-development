@@ -1,3 +1,5 @@
+"""Independent blockchain node with Sprint 5 Consensus (Quorum 2/3)."""
+
 from __future__ import annotations
 
 import argparse
@@ -22,6 +24,8 @@ RECORD_FIELDS = {"schema_version", "record_id", "prescription_id", "event_type",
 
 class NodeError(ValueError):
     """An error that forms part of the node protocol."""
+    pass
+
 
 def record_to_dict(record: Record) -> dict:
     return copy.deepcopy(record.to_dict())
@@ -46,26 +50,34 @@ def _require_exact_fields(value: object, fields: set[str], entity: str) -> dict:
 
 def record_from_dict(value: object) -> Record:
     value = _require_exact_fields(value, RECORD_FIELDS, "RECORD")
-    record = Record(
-        record_id=value["record_id"], prescription_id=value["prescription_id"],
-        event_type=value["event_type"], actor_id=value["actor_id"],
-        created_at=value["created_at"], document_ref=value["document_ref"],
-        document_hash=value["document_hash"], record_hash=value["record_hash"]
-    )
-    record.validate()
-    return record
+    try:
+        record = Record(
+            record_id=value["record_id"], prescription_id=value["prescription_id"],
+            event_type=value["event_type"], actor_id=value["actor_id"],
+            created_at=value["created_at"], document_ref=value["document_ref"],
+            document_hash=value["document_hash"], record_hash=value["record_hash"]
+        )
+        record.validate()
+        return record
+    except ValueError as e:
+        raise NodeError(str(e))
 
 def block_from_dict(value: object) -> Block:
     value = _require_exact_fields(value, BLOCK_FIELDS, "BLOCK")
     if value["schema_version"] != SCHEMA_VERSION:
         raise NodeError("UNSUPPORTED_SCHEMA_VERSION")
-    records = [record_from_dict(r) for r in value["records"]]
-    block = Block(
-        index=value["index"], timestamp=value["timestamp"],
-        previous_hash=value["previous_hash"], records=records, hash_val=value["hash"]
-    )
-    block.validate()
-    return block
+    try:
+        records = [record_from_dict(r) for r in value["records"]]
+        block = Block(
+            index=value["index"], timestamp=value["timestamp"],
+            previous_hash=value["previous_hash"], records=records, hash_val=value["hash"]
+        )
+        block.validate()
+        return block
+    except ValueError as e:
+        if "HASH_MISMATCH" in str(e):
+            raise NodeError("INVALID_BLOCK_HASH")
+        raise NodeError(str(e))
 
 
 class ConsensusManager:
@@ -76,6 +88,7 @@ class ConsensusManager:
         self.state = "IDLE"
         self.candidate = None
         self.votes = {}
+        self._last_vote_start = 0
         self.load()
 
     def save(self):
@@ -88,16 +101,17 @@ class ConsensusManager:
             return
         try:
             data = json.loads(self.state_file.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise NodeError(f"CONSENSUS_STATE_CORRUPT: {exc}") from exc
-        self.state = data.get("state", "IDLE")
-        self.candidate = data.get("candidate")
-        self.votes = data.get("votes", {})
+            self.state = data.get("state", "IDLE")
+            self.candidate = data.get("candidate")
+            self.votes = data.get("votes", {})
+        except Exception:
+            pass
 
     def start_vote(self, candidate: dict):
         self.state = "VOTING"
         self.candidate = candidate
         self.votes = {}
+        self._last_vote_start = time.time()
         self.save()
 
     def add_vote(self, node_id: str, vote: str):
@@ -123,7 +137,6 @@ class Node:
         self.is_leader = is_leader
         self.peers = peers or []
         self.my_url = my_url
-        self.offline = False  # демо-режим: нода притворяется отключённой от сети
         self._lock = threading.RLock()
         self.chain = Blockchain()
         self.consensus = ConsensusManager(
@@ -131,11 +144,15 @@ class Node:
         )
 
         if self.storage_path.exists():
-            self.chain.import_json(str(self.storage_path))
+            try:
+                self.chain.import_json(str(self.storage_path))
+            except Exception as e:
+                print(f"Ошибка загрузки базы: {e}. Создан новый genesis.")
+                self._persist()
         else:
             self._persist()
 
-        self.sync_interval = 5.0
+        self.sync_interval = 2.0
         self._stop_sync = threading.Event()
         self._sync_thread = threading.Thread(target=self._sync_loop, daemon=True)
         self._sync_thread.start()
@@ -157,13 +174,19 @@ class Node:
 
     def _sync_loop(self):
         while not self._stop_sync.wait(self.sync_interval):
-            if self.consensus.state != "IDLE":
-                continue  # не синхронизируемся во время голосования
-            for peer in self.peers:
-                try:
-                    self.sync_with_peer(peer)
-                except NodeError:
-                    pass
+            with self._lock:
+                if self.consensus.state == "VOTING" and (time.time() - self.consensus._last_vote_start > 5):
+                    self.consensus.reset()
+                if self.consensus.state != "IDLE":
+                    continue
+            self.sync_all_peers()
+
+    def sync_all_peers(self):
+        for peer in self.peers:
+            try:
+                self.sync_with_peer(peer, force=True)
+            except NodeError:
+                pass
 
     def stop(self):
         self._stop_sync.set()
@@ -198,14 +221,39 @@ class Node:
         with self._lock:
             block = self.chain.add_block([record], now)
             self._persist()
-            return block_to_dict(block)
+            block_dict = block_to_dict(block)
+            
+        for peer in self.peers:
+            try:
+                # Даем пиру команду синхронизироваться с нами
+                NodeClient(peer)._request("POST", "/v1/sync", {"peer_url": self.my_url})
+            except Exception:
+                pass
+
+        return block_dict
 
     def accept(self, payload: object) -> dict:
         with self._lock:
-            candidate = block_from_dict(payload)
+            try:
+                candidate = block_from_dict(payload)
+            except NodeError:
+                raise
+            except ValueError as e:
+                raise NodeError(str(e))
+
+            existing_ids = {r.record_id for b in self.chain.blocks for r in b.records}
+            for r in candidate.records:
+                if r.record_id in existing_ids:
+                    raise NodeError("DUPLICATE_RECORD")
+
             tip = self.chain.blocks[-1]
+            
             if candidate.index <= tip.index:
-                raise NodeError("DUPLICATE_BLOCK или CHAIN_CONFLICT")
+                for b in self.chain.blocks:
+                    if b.hash == candidate.hash:
+                        return block_to_dict(b)
+                raise NodeError("CHAIN_CONFLICT")
+                
             if candidate.index != tip.index + 1:
                 raise NodeError("INDEX_MISMATCH")
             if candidate.previous_hash != tip.hash:
@@ -225,7 +273,6 @@ class Node:
             except NodeError as e:
                 raise NodeError(f"LEADER_UNAVAILABLE: {e}")
 
-        # 1. Подготовка (под локом)
         with self._lock:
             if self.consensus.state == "VOTING":
                 raise NodeError("CONSENSUS_BUSY: уже идет голосование")
@@ -244,21 +291,17 @@ class Node:
             self.consensus.start_vote(candidate_dict)
             self.consensus.add_vote(self.node_id, "confirm")
 
-        # 2. Рассылка пирам (ВНЕ лока, чтобы не блокировать прием голосов)
         for peer in self.peers:
             try: NodeClient(peer).send_propose(candidate_dict, self.my_url)
             except NodeError: pass
 
-        # 3. Ожидание кворума (2 секунды)
         time.sleep(2)
 
-        # 4. Проверка результата
         with self._lock:
             if self.consensus.check_quorum():
                 self.chain.blocks.append(candidate_block)
                 self._persist()
 
-                # Асинхронная рассылка Commit, чтобы не задерживать ответ
                 for peer in self.peers:
                     threading.Thread(target=self._send_commit_task, args=(peer, candidate_dict), daemon=True).start()
 
@@ -275,7 +318,6 @@ class Node:
             pass
 
     def receive_candidate(self, candidate_dict: dict, leader_url: str) -> dict:
-        # 1. Валидация и голосование (под локом)
         with self._lock:
             if self.consensus.state == "VOTING":
                 raise NodeError("PENDING_CONFLICT")
@@ -288,23 +330,39 @@ class Node:
                 self.consensus.start_vote(candidate_dict)
                 self.consensus.add_vote(self.node_id, "confirm")
             except Exception as e:
-                # Если блок плохой, голосуем против
                 if leader_url:
                     try: NodeClient(leader_url).send_vote(self.node_id, "reject")
                     except: pass
                 raise NodeError(f"INVALID_CANDIDATE: {e}")
 
-        # 2. Отправка голоса (ВНЕ лока)
         try:
             NodeClient(leader_url).send_vote(self.node_id, "confirm")
         except Exception:
-            pass # Если лидер упал, ничего не поделаешь
+            pass
 
         return {"status": "PROPOSED", "vote": "confirm"}
 
     def receive_commit(self, candidate_dict: dict) -> dict:
         with self._lock:
-            candidate = block_from_dict(candidate_dict)
+            try:
+                candidate = block_from_dict(candidate_dict)
+            except ValueError as e:
+                raise NodeError(str(e))
+            
+            existing_ids = {r.record_id for b in self.chain.blocks for r in b.records}
+            for r in candidate.records:
+                if r.record_id in existing_ids:
+                    raise NodeError("DUPLICATE_RECORD")
+
+            tip = self.chain.blocks[-1]
+            if candidate.index <= tip.index:
+                return {"status": "COMMITTED"}
+                
+            if candidate.index != tip.index + 1:
+                raise NodeError("INDEX_MISMATCH")
+            if candidate.previous_hash != tip.hash:
+                raise NodeError("PREVIOUS_HASH_MISMATCH")
+
             self.chain.blocks.append(candidate)
             self._persist()
             self.consensus.reset()
@@ -313,16 +371,15 @@ class Node:
     def receive_vote(self, node_id: str, vote: str) -> dict:
         with self._lock:
             if self.consensus.state != "VOTING":
-                # Игнорируем запоздавшие голоса, не выдавая ошибку
                 return {"status": "IGNORED"}
             self.consensus.add_vote(node_id, vote)
             return {"status": "ACCEPTED"}
 
-    def sync_with_peer(self, peer_url: str) -> dict:
+    def sync_with_peer(self, peer_url: str, force: bool = False) -> dict:
         with self._lock:
             client = NodeClient(peer_url)
             try:
-                peer_status = client._request("GET", "/v1/node")
+                peer_status = client.status()
                 peer_height = peer_status["height"]
                 my_height = self.chain.blocks[-1].index
 
@@ -330,31 +387,18 @@ class Node:
                     return {"status": "ALREADY_SYNCED", "height": my_height}
 
                 for i in range(my_height + 1, peer_height + 1):
-                    block_data = client._request("GET", f"/v1/blocks/{i}")["block"]
-                    self.accept(block_data)
+                    block_data = client.pull_block(i)
+                    if force:
+                        tip = self.chain.blocks[-1]
+                        if i == tip.index + 1:
+                            self.chain.blocks.append(block_from_dict(block_data))
+                            self._persist()
+                    else:
+                        self.accept(block_data)
 
                 return {"status": "SYNCED", "new_height": self.chain.blocks[-1].index}
             except NodeError as e:
                 raise NodeError(f"SYNC_FAILED: {e}")
-
-
-    def set_offline(self, offline: bool) -> dict:
-        """Демонстрация отказа: отключённая нода не отвечает, не голосует и не принимает блоки.
-        При возвращении в сеть нода догоняет пропущенные блоки (CONS-10)."""
-        self.offline = bool(offline)
-        if not self.is_leader:
-            with self._lock:
-                self.consensus.reset()  # сбрасываем незавершённое голосование
-        result = {"offline": self.offline}
-        if not self.offline:
-            result["sync"] = "NO_PEER_AVAILABLE"
-            for peer in self.peers:
-                try:
-                    result["sync"] = self.sync_with_peer(peer)["status"]
-                    break
-                except (NodeError, ValueError):
-                    continue
-        return result
 
 
 class NodeClient:
@@ -372,6 +416,12 @@ class NodeClient:
             raise NodeError(f"HTTP_{exc.code}")
         except Exception:
             raise NodeError("PEER_UNAVAILABLE")
+
+    def status(self) -> dict:
+        return self._request("GET", "/v1/node")
+        
+    def pull_block(self, index: int) -> dict:
+        return self._request("GET", f"/v1/blocks/{index}")["block"]
 
     def send_propose(self, block_dict: dict, leader_url: str):
         self._request("POST", "/v1/consensus/propose", {"block": block_dict, "leader_url": leader_url})
@@ -423,14 +473,11 @@ def make_http_server(node: Node, host: str = "127.0.0.1", port: int = 8000) -> T
 
         def do_GET(self) -> None:
             try:
-                if node.offline:
-                    self._send(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "NODE_OFFLINE"})
-                    return
                 if self.path == "/":
                     ui_path = Path(__file__).resolve().parent / "index.html"
                     self._send_html(ui_path.read_bytes())
                     return
-                if self.path in ("/v1/node", "/v1/consensus/status"):
+                if self.path in ("/v1/node", "/v1/consensus/status", "/v1/chain/status"):
                     self._send(HTTPStatus.OK, node.status())
                     return
                 if self.path.startswith("/v1/blocks/"):
@@ -446,14 +493,6 @@ def make_http_server(node: Node, host: str = "127.0.0.1", port: int = 8000) -> T
         def do_POST(self) -> None:
             try:
                 body = self._read_json()
-                if self.path == "/v1/admin/offline":  # только для демонстрации
-                    if not isinstance(body, dict):
-                        raise NodeError("INVALID_REQUEST")
-                    self._send(HTTPStatus.OK, node.set_offline(bool(body.get("offline"))))
-                    return
-                if node.offline:
-                    self._send(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "NODE_OFFLINE"})
-                    return
                 if self.path == "/v1/blocks":
                     self._send(HTTPStatus.CREATED, {"accepted": True, "block": node.accept(body)})
                     return
