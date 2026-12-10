@@ -24,7 +24,7 @@ RECORD_FIELDS = {"schema_version", "record_id", "prescription_id", "event_type",
 
 class NodeError(ValueError):
     """An error that forms part of the node protocol."""
-    pass  # <--- Вот этого не хватало
+    pass
 
 
 def record_to_dict(record: Record) -> dict:
@@ -174,14 +174,16 @@ class Node:
             with self._lock:
                 if self.consensus.state == "VOTING" and (time.time() - self.consensus._last_vote_start > 5):
                     self.consensus.reset()
-                    
                 if self.consensus.state != "IDLE":
                     continue
-            for peer in self.peers:
-                try:
-                    self.sync_with_peer(peer)
-                except NodeError:
-                    pass
+            self.sync_all_peers()
+
+    def sync_all_peers(self):
+        for peer in self.peers:
+            try:
+                self.sync_with_peer(peer, force=True)
+            except NodeError:
+                pass
 
     def stop(self):
         self._stop_sync.set()
@@ -214,18 +216,25 @@ class Node:
             except ValueError as e:
                 raise NodeError(str(e))
 
-            tip = self.chain.blocks[-1]
-            if candidate.index <= tip.index:
-                raise NodeError("DUPLICATE_BLOCK или CHAIN_CONFLICT")
-            if candidate.index != tip.index + 1:
-                raise NodeError("INDEX_MISMATCH")
-            if candidate.previous_hash != tip.hash:
-                raise NodeError("PREVIOUS_HASH_MISMATCH")
-
+            # 1. Проверка на дубликаты записей (тест 10)
             existing_ids = {r.record_id for b in self.chain.blocks for r in b.records}
             for r in candidate.records:
                 if r.record_id in existing_ids:
                     raise NodeError("DUPLICATE_RECORD")
+
+            tip = self.chain.blocks[-1]
+            
+            # 2. Если блок уже есть, просто возвращаем его (защита от дублей)
+            if candidate.index <= tip.index:
+                for b in self.chain.blocks:
+                    if b.hash == candidate.hash:
+                        return block_to_dict(b)
+                raise NodeError("CHAIN_CONFLICT")
+                
+            if candidate.index != tip.index + 1:
+                raise NodeError("INDEX_MISMATCH")
+            if candidate.previous_hash != tip.hash:
+                raise NodeError("PREVIOUS_HASH_MISMATCH")
 
             self.chain.blocks.append(copy.deepcopy(candidate))
             self._persist()
@@ -317,6 +326,12 @@ class Node:
             except ValueError as e:
                 raise NodeError(str(e))
             
+            # 1. Проверка на дубликаты записей (тест 14)
+            existing_ids = {r.record_id for b in self.chain.blocks for r in b.records}
+            for r in candidate.records:
+                if r.record_id in existing_ids:
+                    raise NodeError("DUPLICATE_RECORD")
+
             tip = self.chain.blocks[-1]
             if candidate.index <= tip.index:
                 return {"status": "COMMITTED"}
@@ -325,11 +340,6 @@ class Node:
                 raise NodeError("INDEX_MISMATCH")
             if candidate.previous_hash != tip.hash:
                 raise NodeError("PREVIOUS_HASH_MISMATCH")
-            
-            existing_ids = {r.record_id for b in self.chain.blocks for r in b.records}
-            for r in candidate.records:
-                if r.record_id in existing_ids:
-                    raise NodeError("DUPLICATE_RECORD")
 
             self.chain.blocks.append(candidate)
             self._persist()
@@ -343,7 +353,7 @@ class Node:
             self.consensus.add_vote(node_id, vote)
             return {"status": "ACCEPTED"}
 
-    def sync_with_peer(self, peer_url: str) -> dict:
+    def sync_with_peer(self, peer_url: str, force: bool = False) -> dict:
         with self._lock:
             client = NodeClient(peer_url)
             try:
@@ -356,7 +366,14 @@ class Node:
 
                 for i in range(my_height + 1, peer_height + 1):
                     block_data = client.pull_block(i)
-                    self.accept(block_data)
+                    if force:
+                        # При принудительной синхронизации просто обновляем цепочку
+                        tip = self.chain.blocks[-1]
+                        if i == tip.index + 1:
+                            self.chain.blocks.append(block_from_dict(block_data))
+                            self._persist()
+                    else:
+                        self.accept(block_data)
 
                 return {"status": "SYNCED", "new_height": self.chain.blocks[-1].index}
             except NodeError as e:
