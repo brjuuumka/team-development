@@ -9,12 +9,19 @@ import rfc8785
 
 SCHEMA_VERSION = 2
 ZERO_HASH = "0" * 64
+GENESIS_TIMESTAMP = "2026-01-01T00:00:00.000Z"
 HASH_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 UUID_PATTERN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
 def _hash_json(value):
     return hashlib.sha256(rfc8785.dumps(value)).hexdigest()
+
+
+def _split_error_code(message):
+    """Return (code, description) from a 'CODE: description' error message."""
+    code, _, description = message.partition(":")
+    return code.strip(), description.strip()
 
 
 class Record:
@@ -97,7 +104,7 @@ class Blockchain:
     def __init__(self):
         self.blocks = [Block(
             index=0,
-            timestamp="2026-01-01T00:00:00.000Z",
+            timestamp=GENESIS_TIMESTAMP,
             previous_hash=ZERO_HASH,
             records=[],
         )]
@@ -134,7 +141,7 @@ class Blockchain:
                     "reason": "INVALID_GENESIS: цепочка пуста"}
 
         genesis = self.blocks[0]
-        if (genesis.index != 0 or genesis.timestamp != "2026-01-01T00:00:00.000Z"
+        if (genesis.index != 0 or genesis.timestamp != GENESIS_TIMESTAMP
                 or genesis.previous_hash != ZERO_HASH or genesis.records
                 or genesis.schema_version != SCHEMA_VERSION):
             return {"valid": False, "error_block_index": 0, "error_record_id": None,
@@ -164,10 +171,9 @@ class Blockchain:
                 try:
                     record.validate()
                 except (ValueError, TypeError, AttributeError) as exc:
-                    reason = str(exc)
-                    code = reason.split(":", 1)[0]
+                    code, description = _split_error_code(str(exc))
                     return {"valid": False, "error_block_index": i, "error_record_id": record_id,
-                            "reason": f"{code}: {reason.split(':', 1)[-1].strip()}"}
+                            "reason": f"{code}: {description}" if description else code}
 
             if i > 0 and block.previous_hash != self.blocks[i - 1].hash:
                 return {"valid": False, "error_block_index": i, "error_record_id": None,
@@ -193,18 +199,25 @@ class Blockchain:
         ]
 
     def verify_external_document(self, document_path, record_id):
-        """Hash a JSON file's parsed content canonically and compare it to the record."""
+        """Verify an external document against the hash stored in the record.
+
+        JSON objects are hashed canonically (RFC 8785); any other file is
+        hashed as raw bytes (SHA-256).
+        """
         target_record = next((r for b in self.blocks for r in b.records if r.record_id == record_id), None)
         if target_record is None:
             return False
         try:
-            with Path(document_path).open("r", encoding="utf-8") as file:
-                document = json.load(file)
-            if not isinstance(document, Mapping):
-                return False
-            return _hash_json(document) == target_record.document_hash
-        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            raw = Path(document_path).read_bytes()
+        except OSError:
             return False
+        try:
+            document = json.loads(raw.decode("utf-8"))
+            if isinstance(document, Mapping):
+                return _hash_json(document) == target_record.document_hash
+        except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+            pass
+        return hashlib.sha256(raw).hexdigest() == target_record.document_hash
 
     def export_json(self, filename="blockchain.json"):
         data = {"schema_version": SCHEMA_VERSION, "blocks": []}
