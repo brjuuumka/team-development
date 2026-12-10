@@ -1,3 +1,5 @@
+"""Independent blockchain node with Sprint 5 Consensus (Quorum 2/3)."""
+
 from __future__ import annotations
 
 import argparse
@@ -21,6 +23,9 @@ BLOCK_FIELDS = {"schema_version", "index", "timestamp", "previous_hash", "record
 RECORD_FIELDS = {"schema_version", "record_id", "prescription_id", "event_type", "actor_id", "created_at", "document_ref", "document_hash", "record_hash"}
 
 class NodeError(ValueError):
+    """An error that forms part of the node protocol."""
+    pass  # <--- Вот этого не хватало
+
 
 def record_to_dict(record: Record) -> dict:
     return copy.deepcopy(record.to_dict())
@@ -312,10 +317,8 @@ class Node:
             except ValueError as e:
                 raise NodeError(str(e))
             
-            # Защита от повторного коммита
             tip = self.chain.blocks[-1]
             if candidate.index <= tip.index:
-                # Если блок уже есть, просто игнорируем
                 return {"status": "COMMITTED"}
                 
             if candidate.index != tip.index + 1:
@@ -323,7 +326,6 @@ class Node:
             if candidate.previous_hash != tip.hash:
                 raise NodeError("PREVIOUS_HASH_MISMATCH")
             
-            # Проверка на дубликаты записей
             existing_ids = {r.record_id for b in self.chain.blocks for r in b.records}
             for r in candidate.records:
                 if r.record_id in existing_ids:
