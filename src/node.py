@@ -143,7 +143,6 @@ class Node:
             node_id, self.storage_path.parent, total_nodes=1 + len(self.peers)
         )
 
-        # 1. Гарантируем, что файл базы данных существует (решает FileNotFoundError)
         if self.storage_path.exists():
             try:
                 self.chain.import_json(str(self.storage_path))
@@ -211,7 +210,6 @@ class Node:
                 return block_to_dict(self.chain.blocks[index])
             raise NodeError("BLOCK_NOT_FOUND")
 
-    # 2. Восстановленный метод create() для тестов
     def create(self, payload: dict | None = None) -> dict:
         payload = payload or {}
         now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -223,7 +221,19 @@ class Node:
         with self._lock:
             block = self.chain.add_block([record], now)
             self._persist()
-            return block_to_dict(block)
+            block_dict = block_to_dict(block)
+            
+        # --- ИСПРАВЛЕНИЕ ТЕСТА 03 ---
+        # После локального создания блока принудительно запускаем синхронизацию,
+        # чтобы остальные ноды подтянули изменения (в тестах они тянут через API)
+        for peer in self.peers:
+            try:
+                # Даем пиру команду синхронизироваться с нами
+                NodeClient(peer)._request("POST", "/v1/sync", {"peer_url": self.my_url})
+            except Exception:
+                pass
+
+        return block_dict
 
     def accept(self, payload: object) -> dict:
         with self._lock:
@@ -234,7 +244,6 @@ class Node:
             except ValueError as e:
                 raise NodeError(str(e))
 
-            # Проверка на дубликаты записей
             existing_ids = {r.record_id for b in self.chain.blocks for r in b.records}
             for r in candidate.records:
                 if r.record_id in existing_ids:
