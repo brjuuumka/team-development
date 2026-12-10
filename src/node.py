@@ -21,7 +21,6 @@ BLOCK_FIELDS = {"schema_version", "index", "timestamp", "previous_hash", "record
 RECORD_FIELDS = {"schema_version", "record_id", "prescription_id", "event_type", "actor_id", "created_at", "document_ref", "document_hash", "record_hash"}
 
 class NodeError(ValueError):
-    """An error that forms part of the node protocol."""
 
 def record_to_dict(record: Record) -> dict:
     return copy.deepcopy(record.to_dict())
@@ -145,7 +144,7 @@ class Node:
             except Exception as e:
                 print(f"Ошибка загрузки базы: {e}. Создан новый genesis.")
 
-        self.sync_interval = 2.0  # Ускорили синхронизацию для тестов
+        self.sync_interval = 2.0
         self._stop_sync = threading.Event()
         self._sync_thread = threading.Thread(target=self._sync_loop, daemon=True)
         self._sync_thread.start()
@@ -168,7 +167,6 @@ class Node:
     def _sync_loop(self):
         while not self._stop_sync.wait(self.sync_interval):
             with self._lock:
-                # Защита от зависания в голосовании (сброс через 5 сек)
                 if self.consensus.state == "VOTING" and (time.time() - self.consensus._last_vote_start > 5):
                     self.consensus.reset()
                     
@@ -219,7 +217,6 @@ class Node:
             if candidate.previous_hash != tip.hash:
                 raise NodeError("PREVIOUS_HASH_MISMATCH")
 
-            # Проверка на дубликаты записей внутри блока (тест 10)
             existing_ids = {r.record_id for b in self.chain.blocks for r in b.records}
             for r in candidate.records:
                 if r.record_id in existing_ids:
@@ -315,7 +312,7 @@ class Node:
             except ValueError as e:
                 raise NodeError(str(e))
             
-            # Защита от повторного коммита (тест 14)
+            # Защита от повторного коммита
             tip = self.chain.blocks[-1]
             if candidate.index <= tip.index:
                 # Если блок уже есть, просто игнорируем
@@ -348,7 +345,7 @@ class Node:
         with self._lock:
             client = NodeClient(peer_url)
             try:
-                peer_status = client.status()  # Используем новый метод
+                peer_status = client.status()
                 peer_height = peer_status["height"]
                 my_height = self.chain.blocks[-1].index
 
@@ -356,7 +353,7 @@ class Node:
                     return {"status": "ALREADY_SYNCED", "height": my_height}
 
                 for i in range(my_height + 1, peer_height + 1):
-                    block_data = client.pull_block(i) # Используем новый метод
+                    block_data = client.pull_block(i)
                     self.accept(block_data)
 
                 return {"status": "SYNCED", "new_height": self.chain.blocks[-1].index}
