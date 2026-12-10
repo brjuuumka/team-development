@@ -137,6 +137,7 @@ class Node:
         self.is_leader = is_leader
         self.peers = peers or []
         self.my_url = my_url
+        self.offline = False  # демо-режим: нода притворяется отключённой от сети
         self._lock = threading.RLock()
         self.chain = Blockchain()
         self.consensus = ConsensusManager(
@@ -174,6 +175,8 @@ class Node:
 
     def _sync_loop(self):
         while not self._stop_sync.wait(self.sync_interval):
+            if self.offline:
+                continue  # отключённая нода сама ни с кем не синхронизируется
             with self._lock:
                 if self.consensus.state == "VOTING" and (time.time() - self.consensus._last_vote_start > 5):
                     self.consensus.reset()
@@ -376,18 +379,22 @@ class Node:
             return {"status": "ACCEPTED"}
 
     def sync_with_peer(self, peer_url: str, force: bool = False) -> dict:
-        with self._lock:
-            client = NodeClient(peer_url)
-            try:
-                peer_status = client.status()
-                peer_height = peer_status["height"]
+        # Сетевые запросы выполняются БЕЗ блокировки ноды: иначе две ноды, синхронизирующиеся
+        # друг с другом, ждут замки друг друга, и обе перестают отвечать на запросы.
+        # Замок берётся только на короткое чтение и применение блока.
+        client = NodeClient(peer_url)
+        try:
+            peer_status = client.status()
+            peer_height = peer_status["height"]
+            with self._lock:
                 my_height = self.chain.blocks[-1].index
 
-                if peer_height <= my_height:
-                    return {"status": "ALREADY_SYNCED", "height": my_height}
+            if peer_height <= my_height:
+                return {"status": "ALREADY_SYNCED", "height": my_height}
 
-                for i in range(my_height + 1, peer_height + 1):
-                    block_data = client.pull_block(i)
+            for i in range(my_height + 1, peer_height + 1):
+                block_data = client.pull_block(i)
+                with self._lock:
                     if force:
                         tip = self.chain.blocks[-1]
                         if i == tip.index + 1:
@@ -396,9 +403,29 @@ class Node:
                     else:
                         self.accept(block_data)
 
+            with self._lock:
                 return {"status": "SYNCED", "new_height": self.chain.blocks[-1].index}
-            except NodeError as e:
-                raise NodeError(f"SYNC_FAILED: {e}")
+        except NodeError as e:
+            raise NodeError(f"SYNC_FAILED: {e}")
+
+
+    def set_offline(self, offline: bool) -> dict:
+        """Демонстрация отказа: отключённая нода не отвечает, не голосует, не принимает блоки
+        и не синхронизируется сама. При возвращении в сеть догоняет пропущенные блоки (CONS-10)."""
+        self.offline = bool(offline)
+        if not self.is_leader:
+            with self._lock:
+                self.consensus.reset()  # сбрасываем незавершённое голосование
+        result = {"offline": self.offline}
+        if not self.offline:
+            result["sync"] = "NO_PEER_AVAILABLE"
+            for peer in self.peers:
+                try:
+                    result["sync"] = self.sync_with_peer(peer, force=True)["status"]
+                    break
+                except (NodeError, ValueError):
+                    continue
+        return result
 
 
 class NodeClient:
@@ -473,6 +500,9 @@ def make_http_server(node: Node, host: str = "127.0.0.1", port: int = 8000) -> T
 
         def do_GET(self) -> None:
             try:
+                if node.offline:
+                    self._send(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "NODE_OFFLINE"})
+                    return
                 if self.path == "/":
                     ui_path = Path(__file__).resolve().parent / "index.html"
                     self._send_html(ui_path.read_bytes())
@@ -493,6 +523,14 @@ def make_http_server(node: Node, host: str = "127.0.0.1", port: int = 8000) -> T
         def do_POST(self) -> None:
             try:
                 body = self._read_json()
+                if self.path == "/v1/admin/offline":  # только для демонстрации
+                    if not isinstance(body, dict):
+                        raise NodeError("INVALID_REQUEST")
+                    self._send(HTTPStatus.OK, node.set_offline(bool(body.get("offline"))))
+                    return
+                if node.offline:
+                    self._send(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "NODE_OFFLINE"})
+                    return
                 if self.path == "/v1/blocks":
                     self._send(HTTPStatus.CREATED, {"accepted": True, "block": node.accept(body)})
                     return
