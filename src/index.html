@@ -28,7 +28,6 @@
       overflow: hidden;
     }
 
-    /* Шапка */
     header {
       background-color: var(--panel-bg);
       padding: 1rem 2rem;
@@ -43,7 +42,6 @@
     .status-ok { background: rgba(16, 185, 129, 0.2); color: var(--success); border: 1px solid var(--success); }
     .status-err { background: rgba(239, 68, 68, 0.2); color: var(--danger); border: 1px solid var(--danger); }
 
-    /* Основная сетка */
     .main-grid {
       display: grid;
       grid-template-columns: 350px 1fr;
@@ -51,7 +49,6 @@
       overflow: hidden;
     }
 
-    /* Левая панель (Управление) */
     .sidebar {
       background-color: var(--panel-bg);
       padding: 1.5rem;
@@ -72,7 +69,6 @@
     button.btn-outline { background: transparent; border: 1px solid #475569; color: var(--text-main); }
     button.btn-outline:hover { background: #334155; }
 
-    /* Правая панель (Визуализация) */
     .content-area {
       padding: 1.5rem;
       display: flex;
@@ -81,7 +77,6 @@
       overflow-y: auto;
     }
 
-    /* Карточки нод */
     .nodes-container { display: flex; gap: 1rem; justify-content: space-between; }
     .node-card {
       flex: 1; background-color: var(--panel-bg); padding: 1rem; border-radius: 0.75rem;
@@ -94,7 +89,6 @@
     .dot-green { background-color: var(--success); box-shadow: 0 0 8px var(--success); }
     .dot-red { background-color: var(--danger); box-shadow: 0 0 8px var(--danger); }
     
-    /* Визуализация консенсуса */
     .consensus-box {
       background-color: var(--panel-bg); border-radius: 0.75rem; padding: 1.5rem;
       border: 1px dashed #475569; text-align: center; min-height: 120px; display: flex; flex-direction: column; justify-content: center; align-items: center;
@@ -109,7 +103,6 @@
     .vote-light.confirm { background-color: var(--success); box-shadow: 0 0 10px var(--success); }
     .vote-light.reject { background-color: var(--danger); box-shadow: 0 0 10px var(--danger); }
 
-    /* Цепочка блоков */
     .chain-container { display: flex; gap: 1rem; overflow-x: auto; padding-bottom: 1rem; }
     .block {
       min-width: 150px; background-color: #1e293b; border: 1px solid #334155; border-radius: 0.5rem;
@@ -121,7 +114,6 @@
     .block:last-child::after { display: none; }
     .block-hash { font-family: monospace; font-size: 0.75rem; color: var(--text-muted); word-break: break-all; }
     
-    /* Логи */
     .log-container {
       background-color: #000; color: #10b981; font-family: monospace; padding: 1rem;
       border-radius: 0.5rem; height: 200px; overflow-y: auto; font-size: 0.875rem;
@@ -144,7 +136,6 @@
   </header>
 
   <div class="main-grid">
-    <!-- Левая панель управления -->
     <aside class="sidebar">
       <div class="panel-title">Действия</div>
       <div class="control-group">
@@ -163,10 +154,8 @@
       </div>
     </aside>
 
-    <!-- Правая панель (Визуализация) -->
     <main class="content-area">
       
-      <!-- Ноды -->
       <div class="nodes-container">
         <div class="node-card leader" id="card-A">
           <div class="crown">👑</div>
@@ -186,7 +175,6 @@
         </div>
       </div>
 
-      <!-- Консенсус -->
       <div class="panel-title">Протокол согласования (Кворум 2/3)</div>
       <div class="consensus-box" id="consensus-box">
         <div id="consensus-idle">Ожидание предложения нового блока...</div>
@@ -201,13 +189,10 @@
         </div>
       </div>
 
-      <!-- Цепочка -->
       <div class="panel-title">Блокчейн</div>
       <div class="chain-container" id="chain-container">
-        <!-- Блоки будут добавляться здесь -->
       </div>
 
-      <!-- Логи -->
       <div class="panel-title">Журнал событий</div>
       <div class="log-container" id="log-container">
         <div class="log-entry">Система инициализирована. Ожидание подключения к нодам...</div>
@@ -217,23 +202,20 @@
   </div>
 
   <script>
-    // Конфигурация нод (порты должны совпадать с теми, что запустят в терминале)
     const NODES = {
-      A: { id: 'Node-A', url: 'http://127.0.0.1:8000' },
-      B: { id: 'Node-B', url: 'http://127.0.0.1:8001' },
-      C: { id: 'Node-C', url: 'http://127.0.0.1:8002' }
+      A: { id: 'node1', url: 'http://127.0.0.1:8001' },
+      B: { id: 'node2', url: 'http://127.0.0.1:8002' },
+      C: { id: 'node3', url: 'http://127.0.0.1:8003' }
     };
 
     let isOnline = { A: false, B: false, C: false };
     let currentLeaderHeight = 0;
 
-    // DOM Элементы
     const logContainer = document.getElementById('log-container');
     const chainContainer = document.getElementById('chain-container');
     const consensusIdle = document.getElementById('consensus-idle');
     const consensusActive = document.getElementById('consensus-active');
 
-    // Логирование
     function log(msg, type = 'info') {
       const el = document.createElement('div');
       el.className = 'log-entry ' + (type === 'error' ? 'log-error' : type === 'warn' ? 'log-warn' : '');
@@ -243,7 +225,6 @@
       logContainer.scrollTop = logContainer.scrollHeight;
     }
 
-    // Опрос нод (Healthcheck)
     async function checkNodes() {
       for (const [key, node] of Object.entries(NODES)) {
         try {
@@ -270,7 +251,6 @@
         }
       }
 
-      // Обновляем глобальный статус сети
       const statusBadge = document.getElementById('network-status');
       if (isOnline['A'] && (isOnline['B'] || isOnline['C'])) {
         statusBadge.className = 'status-badge status-ok';
@@ -286,7 +266,6 @@
       document.getElementById('chain-height').innerText = `Высота: ${currentLeaderHeight}`;
     }
 
-    // Запрос статуса консенсуса
     async function checkConsensus() {
       if (!isOnline['A']) {
         consensusIdle.style.display = 'block';
@@ -303,8 +282,6 @@
           consensusIdle.style.display = 'none';
           consensusActive.style.display = 'block';
           
-          // Отрисовка голосов (заглушка для визуализации)
-          // В реальном API голоса приходят как словарь
           for (const key of ['A', 'B', 'C']) {
             const voteEl = document.getElementById('vote-' + key);
             const vote = data.votes && data.votes[NODES[key].id];
@@ -319,28 +296,32 @@
       } catch (e) {}
     }
 
-    // Отрисовка цепочки
     async function fetchChain() {
       if (!isOnline['A']) return;
       try {
-        const res = await fetch(NODES['A'].url + '/v1/blocks/');
-        // Для визуализации просто берем высоту и рисуем квадратики
-        const height = currentLeaderHeight;
         let html = '';
-        for (let i = 0; i <= height; i++) {
-          html += `
-            <div class="block">
-              <div style="font-weight: bold; margin-bottom: 5px;">Блок #${i}</div>
-              <div class="block-hash">Hash: ${i === 0 ? '00000000...' : 'a1b2c3d4...'}</div>
-              <div style="margin-top: 5px; font-size: 0.8rem; color: var(--success);">Валиден</div>
-            </div>
-          `;
+        for (let i = 0; i <= currentLeaderHeight; i++) {
+          const res = await fetch(`${NODES['A'].url}/v1/blocks/${i}`);
+          if (res.ok) {
+            const data = await res.json();
+            const block = data.block;
+            const shortHash = block.hash.substring(0, 10) + '...';
+            const prevHash = block.previous_hash.substring(0, 10) + '...';
+            
+            html += `
+              <div class="block">
+                <div style="font-weight: bold; margin-bottom: 5px;">Блок #${block.index}</div>
+                <div class="block-hash">Hash: ${shortHash}</div>
+                <div class="block-hash">Prev: ${prevHash}</div>
+                <div style="margin-top: 5px; font-size: 0.8rem; color: var(--success);">✅ Валиден</div>
+              </div>
+            `;
+          }
         }
         chainContainer.innerHTML = html;
       } catch (e) {}
     }
 
-    // Создание записи
     document.getElementById('btn-create').onclick = async () => {
       const target = document.getElementById('target-node').value;
       const node = NODES[target];
@@ -356,14 +337,13 @@
         const res = await fetch(node.url + '/v1/records', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ event_type: 'ISSUED' })
+          body: JSON.stringify({})
         });
 
         const data = await res.json();
         
         if (res.ok) {
           log(`Успех: Блок создан консенсусом!`, 'info');
-          // Принудительно обновляем данные
           setTimeout(() => { checkNodes(); fetchChain(); }, 500);
         } else {
           log(`Отказ: ${data.error}`, 'error');
@@ -373,8 +353,6 @@
       }
     };
 
-    // Симуляция отключения нод (для тестов)
-    // В реальности вы просто закрываете терминал. Но если так удобнее демонстрировать:
     document.getElementById('btn-toggle-b').onclick = () => {
        log('Демонстрация: Node B отключена (сетевой таймаут)', 'warn');
        isOnline['B'] = false;
@@ -390,12 +368,10 @@
        document.getElementById('card-C').classList.add('offline');
     };
 
-    // Запуск циклов обновления
     setInterval(checkNodes, 2000);
     setInterval(checkConsensus, 1000);
     setInterval(fetchChain, 3000);
     
-    // Первичный вызов
     checkNodes();
     fetchChain();
 
