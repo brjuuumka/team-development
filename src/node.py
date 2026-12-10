@@ -1,5 +1,3 @@
-"""Independent blockchain node with Sprint 5 Consensus (Quorum 2/3)."""
-
 from __future__ import annotations
 
 import argparse
@@ -71,8 +69,9 @@ def block_from_dict(value: object) -> Block:
 
 
 class ConsensusManager:
-    def __init__(self, node_id: str, storage_dir: Path):
+    def __init__(self, node_id: str, storage_dir: Path, total_nodes: int):
         self.node_id = node_id
+        self.total_nodes = total_nodes
         self.state_file = storage_dir / "consensus_state.json"
         self.state = "IDLE"
         self.candidate = None
@@ -85,14 +84,15 @@ class ConsensusManager:
         self.state_file.write_text(json.dumps(payload), encoding="utf-8")
 
     def load(self):
-        if self.state_file.exists():
-            try:
-                data = json.loads(self.state_file.read_text(encoding="utf-8"))
-                self.state = data.get("state", "IDLE")
-                self.candidate = data.get("candidate")
-                self.votes = data.get("votes", {})
-            except Exception:
-                pass
+        if not self.state_file.exists():
+            return
+        try:
+            data = json.loads(self.state_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise NodeError(f"CONSENSUS_STATE_CORRUPT: {exc}") from exc
+        self.state = data.get("state", "IDLE")
+        self.candidate = data.get("candidate")
+        self.votes = data.get("votes", {})
 
     def start_vote(self, candidate: dict):
         self.state = "VOTING"
@@ -105,8 +105,9 @@ class ConsensusManager:
         self.save()
 
     def check_quorum(self) -> bool:
-        confirms = sum(1 for v in self.votes.values() if v == "confirm")
-        return confirms >= 2
+        confirms = {node for node, vote in self.votes.items() if vote == "confirm"}
+        required = (2 * self.total_nodes + 2) // 3
+        return self.node_id in confirms and len(confirms) >= required
 
     def reset(self):
         self.state = "IDLE"
@@ -124,12 +125,19 @@ class Node:
         self.my_url = my_url
         self._lock = threading.RLock()
         self.chain = Blockchain()
-        self.consensus = ConsensusManager(node_id, self.storage_path.parent)
+        self.consensus = ConsensusManager(
+            node_id, self.storage_path.parent, total_nodes=1 + len(self.peers)
+        )
 
         if self.storage_path.exists():
             self.chain.import_json(str(self.storage_path))
         else:
             self._persist()
+
+        self.sync_interval = 5.0
+        self._stop_sync = threading.Event()
+        self._sync_thread = threading.Thread(target=self._sync_loop, daemon=True)
+        self._sync_thread.start()
 
     def _persist(self) -> None:
         self.storage_path.parent.mkdir(parents=True, exist_ok=True)
@@ -145,6 +153,20 @@ class Node:
             try: os.unlink(temporary_name)
             except FileNotFoundError: pass
             raise
+
+    def _sync_loop(self):
+        while not self._stop_sync.wait(self.sync_interval):
+            if self.consensus.state != "IDLE":
+                continue  # не синхронизируемся во время голосования
+            for peer in self.peers:
+                try:
+                    self.sync_with_peer(peer)
+                except NodeError:
+                    pass
+
+    def stop(self):
+        self._stop_sync.set()
+        self._sync_thread.join(timeout=2)
 
     def status(self) -> dict:
         with self._lock:
@@ -316,7 +338,7 @@ class Node:
 
 
 class NodeClient:
-    def __init__(self, base_url: str, timeout: float = 10.0): # Увеличен таймаут до 10с
+    def __init__(self, base_url: str, timeout: float = 10.0):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
 
@@ -355,7 +377,7 @@ def make_http_server(node: Node, host: str = "127.0.0.1", port: int = 8000) -> T
                 self.end_headers()
                 self.wfile.write(encoded)
             except (ConnectionAbortedError, BrokenPipeError):
-                pass # Игнорируем обрыв соединения браузером
+                pass
 
         def _send_html(self, html: bytes) -> None:
             try:
@@ -382,7 +404,7 @@ def make_http_server(node: Node, host: str = "127.0.0.1", port: int = 8000) -> T
         def do_GET(self) -> None:
             try:
                 if self.path == "/":
-                    ui_path = Path(__file__).resolve().parents[1] / "index.html"
+                    ui_path = Path(__file__).resolve().parent / "index.html"
                     self._send_html(ui_path.read_bytes())
                     return
                 if self.path in ("/v1/node", "/v1/consensus/status"):
@@ -395,6 +417,8 @@ def make_http_server(node: Node, host: str = "127.0.0.1", port: int = 8000) -> T
                 self._send(HTTPStatus.NOT_FOUND, {"error": "ROUTE_NOT_FOUND"})
             except (ValueError, NodeError) as exc:
                 self._send(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+            except Exception as exc:
+                self._send(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
 
         def do_POST(self) -> None:
             try:
@@ -448,6 +472,7 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        node.stop()
         server.server_close()
 
 if __name__ == "__main__":
